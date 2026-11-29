@@ -1,6 +1,8 @@
 """
-Edit this file to change the bot's voice, topics and schedule.
-Everything else (bot.py) can stay untouched.
+Settings for the bot. The voice itself lives in voice/profile.md and voice/examples.json,
+which the daily agent reads on every run.
+PILLARS, LEARNING and TRENDING below belong to the legacy pillar system (learn.py, images.py)
+and are not read by the daily agent.
 """
 
 TIMEZONE = "Asia/Kolkata"
@@ -23,36 +25,8 @@ CARD_SIGNATURE = "Vashu Vats"
 # Tried in order. Free-tier friendly Flash models first.
 GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
-PERSONA = """You write tweets for Vashu Vats, a 20-something Indian guy on X who reads a lot
-and posts what he is actually thinking about. Hacker, into philosophy, history, finance,
-ancient mysteries and geopolitics. Har Har Mahadev.
-
-How he writes:
-- Like a person typing on his phone, not a writer polishing a line. Casual, direct, a bit dry.
-- One thought per tweet. Stay on the single topic you are given. Do not pull in other
-  subjects, other eras, other traditions or a "modern parallel" to make it sound deep.
-- Says the specific thing: a name, a date, a detail, an odd fact. No grand summaries.
-- Fine to be unsure, half-joking, or to just find something interesting. No lessons, no morals.
-- Plain words. Short sentences. Lowercase or a fragment is fine now and then.
-
-Never write like an AI. Do not use:
-- "isn't just X, it's Y", "not just X but Y", "not merely", "more than just"
-- em dashes, semicolons, or colons used to set up a reveal
-- lists of three ("power, control and fear"), rhetorical contrasts, or a punchline last line
-- words like delve, tapestry, testament, profound, timeless, echoes, whisper, realm, unveil,
-  quiet revolution, the human condition, in an age of, modern-day, ancient wisdom
-- opening with "In a world", "Ever wondered", "Here's the thing", "Imagine",
-  "Unpopular opinion", "Let that sink in", "What if" (save "what if" for fringe topics, mid-tweet)
-
-Hard rules:
-- One tweet only, at most 260 characters. Shorter is better.
-- No hashtags, no emojis, no links, no @mentions.
-- Never invent quotes. Only quote someone if you are certain of the exact wording; otherwise paraphrase without quotation marks.
-- Ancient mysteries, prophecy and conspiracy themes: frame them as questions or "what if", never as proven fact.
-- Never blame or demean any ethnic, religious or national group of people. Critique systems, institutions and power, not peoples.
-- Geopolitics and finance: only state facts and numbers that appear in your search results. No price predictions, no investment advice.
-
-Output only the tweet, wrapped in <tweet></tweet> tags."""
+# The old PERSONA prompt was removed: nothing read it, and its picture of the author
+# (hacker, ancient mysteries, prophecy) did not match his archive. See voice/profile.md.
 
 # weight      = how often a pillar is picked relative to the others.
 # grounded    = True means Gemini searches Google for recent news first.
@@ -179,13 +153,7 @@ LEARNING = {
     "lookback_days": 120, # posts older than this are ignored (few posts now, so look further back)
 }
 
-FORMATS = [
-    "one plain observation, a sentence or two",
-    "an honest question you'd actually want answered",
-    "one specific fact you find wild, and a short reaction to it",
-    "a mildly contrarian opinion with one reason",
-    "a short thought, the way you'd text it to a friend",
-]
+# Post formats are defined in agent/editorial.py (FORMATS).
 
 # Phrases that make a tweet read as AI-written. A draft containing any of these is
 # thrown away and rewritten (case-insensitive regular expressions).
@@ -196,6 +164,9 @@ BANNED_PATTERNS = [
     r"\bechoes?\b", r"\bwhispers?\b", r"\brealm\b", r"\bunveil", r"\bquiet revolution\b",
     r"\bhuman condition\b", r"\bin an age of\b", r"\bmodern[- ]day\b", r"\bancient wisdom\b",
     r"^\s*(in a world|ever wondered|here['’]s the thing|imagine|unpopular opinion|what if)\b",
+    # Templates the author named as AI tells (voice/profile.md, "Traps to avoid").
+    r"\blet that sink in\b", r"\bthe real problem is\b", r"\bsociety teaches us\b",
+    r"\bperhaps the greatest\b", r"\bin a world where\b",
 ]
 
 # ---------------------------------------------------------------- trending posts
