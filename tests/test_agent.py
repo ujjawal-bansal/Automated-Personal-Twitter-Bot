@@ -239,3 +239,72 @@ class VoiceFiles(unittest.TestCase):
         from agent import profile
         self.assertFalse(editorial.acceptable_text(profile.EXAMPLES[0], []))
         self.assertTrue(editorial.acceptable_text('Ghaziabad mei AQI 400 aur log morning walk pr nikle h😭', []))
+
+
+class FakeModel:
+    """Returns queued responses for successive editorial.Model.ask calls."""
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = 0
+
+    def ask(self, instruction, data, schema, temperature=.45):
+        reply = self.responses[self.calls]
+        self.calls += 1
+        return reply
+
+
+def _evergreen_plan():
+    return {'ideas': [{'topic': 'morning eggs', 'argument': 'routine as comedy',
+                       'kind': 'evergreen', 'format': 'one_liner', 'fit': 5, 'insight': 5,
+                       'freshness': 4, 'source_ids': [], 'evidence': [], 'context_excerpt': ''}]}
+
+
+def _review(voice, insight, originality, **flags):
+    r = {'index': 0, 'voice': voice, 'insight': insight, 'originality': originality,
+         'verified': True, 'personal_supported': True, 'distinct': True, 'policy_ok': True,
+         'reason': 'test'}
+    r.update(flags)
+    return {'reviews': [r]}
+
+
+class QualityGate(unittest.TestCase):
+    DRAFT_TEXT = 'Ande ubalte waqt hi zindagi ke sabse bade sawaal aate h'
+
+    def _run(self, review):
+        model = FakeModel([_evergreen_plan(), {'texts': [self.DRAFT_TEXT]}, review])
+        return editorial.choose(model, [], [], [])
+
+    def test_strict_pass_posts(self):
+        post = self._run(_review(5, 4, 4))
+        self.assertEqual(post['text'], self.DRAFT_TEXT)
+        self.assertEqual(post['quality'], 13)
+
+    def test_weak_but_on_voice_falls_back(self):
+        post = self._run(_review(4, 3, 3))
+        self.assertEqual(post['text'], self.DRAFT_TEXT)
+
+    def test_off_voice_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'quality_threshold'):
+            self._run(_review(2, 2, 2))
+
+    def test_safety_flag_never_relaxed(self):
+        with self.assertRaisesRegex(ValueError, 'quality_threshold'):
+            self._run(_review(5, 5, 5, policy_ok=False))
+
+    def test_fallback_can_be_disabled(self):
+        with patch.object(editorial, 'ALLOW_FALLBACK', False):
+            with self.assertRaisesRegex(ValueError, 'quality_threshold'):
+                self._run(_review(4, 3, 3))
+
+
+class AntiCopy(unittest.TestCase):
+    def test_clause_lifted_from_a_long_example_is_rejected(self):
+        from agent import profile
+        multiline = next(e for e in profile.EXAMPLES if 'give them a name' in e)
+        clause = 'Some things become smaller the moment you try to give them a name.'
+        self.assertIn('give them a name', multiline)
+        self.assertFalse(editorial.acceptable_text(clause, []))
+
+    def test_a_genuinely_new_line_passes(self):
+        self.assertTrue(editorial.acceptable_text(
+            'AQI 400 me bhi log morning walk pr nikle h, dhuan hi cardio samajh ke', []))
