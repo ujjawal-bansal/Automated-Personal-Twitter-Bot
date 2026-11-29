@@ -226,3 +226,16 @@ class Transport(unittest.TestCase):
         self.assertEqual(result['slot']['digest'], fingerprint(DRAFT['text']))
         self.assertNotIn('draft', result['slot'])
         self.assertEqual(compact(result, '2026-11-25'), dict(slot=None, topics=result['topics']))
+
+
+class VoiceFiles(unittest.TestCase):
+    def test_profile_and_examples_reach_the_prompt(self):
+        from agent import profile
+        self.assertIn('What makes him post', editorial.SYSTEM)
+        self.assertTrue(profile.EXAMPLES)
+        self.assertIn(profile.EXAMPLES[0].splitlines()[0], editorial.SYSTEM)
+
+    def test_copied_style_anchor_is_rejected(self):
+        from agent import profile
+        self.assertFalse(editorial.acceptable_text(profile.EXAMPLES[0], []))
+        self.assertTrue(editorial.acceptable_text('Ghaziabad mei AQI 400 aur log morning walk pr nikle h😭', []))

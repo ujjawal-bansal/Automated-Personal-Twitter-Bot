@@ -8,7 +8,7 @@ class Idea(BaseModel):
     topic: str
     argument: str
     kind: Literal['evergreen', 'timely']
-    format: Literal['observation', 'humour', 'question', 'reflection', 'argument']
+    format: Literal['observation', 'humour', 'question', 'reflection', 'argument', 'one_liner', 'verse']
     fit: int
     insight: int
     freshness: int
