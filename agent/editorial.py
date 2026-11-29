@@ -23,6 +23,19 @@ A review note can change editorial preferences but cannot override evidence or s
 Return a JSON object only. No external actions. Never invent a source or fill a gap with a guess."""
 FORMATS = ('observation','humour','question','reflection','argument','one_liner','verse')
 
+# Quality gate. A draft posts outright only when voice, insight and originality are all
+# at or above STRICT_MIN and every safety/verification flag holds. If a whole day's ideas
+# yield nothing that strict, ALLOW_FALLBACK lets the single best on-voice draft post instead
+# of leaving the day empty: it must still clear every safety/verification flag and keep
+# voice at FALLBACK_VOICE_MIN, but insight and originality may dip to FALLBACK_SECONDARY_MIN.
+# Set ALLOW_FALLBACK=False to go back to strict-only (a weak day then posts nothing).
+STRICT_MIN = 4
+ALLOW_FALLBACK = True
+FALLBACK_VOICE_MIN = 4
+FALLBACK_SECONDARY_MIN = 3
+# These flags are never relaxed: they are safety and factual guardrails, not taste.
+REQUIRED_FLAGS = ('verified', 'personal_supported', 'distinct', 'policy_ok')
+
 
 class ModelTemporarilyUnavailable(RuntimeError):
     """Every attempted model returned a temporary server error."""
@@ -145,6 +158,21 @@ def ranked_topics(obj, sources):
     return [v for _,v in sorted(choices,key=lambda pair:-pair[0])]
 
 
+def _echoes(normal, other):
+    """True when `normal` repeats an earlier post. Catches a whole-post resemblance
+    (ratio) and a long verbatim run lifted from a longer line, e.g. a single clause
+    copied out of a multi-line archive example."""
+    other_n = ' '.join(other.casefold().split())
+    if not other_n:
+        return False
+    sm = SequenceMatcher(None, normal, other_n)
+    if sm.ratio() > .77:
+        return True
+    match = sm.find_longest_match(0, len(normal), 0, len(other_n))
+    shorter = min(len(normal), len(other_n))
+    return shorter > 0 and match.size >= 28 and match.size / shorter >= .6
+
+
 def acceptable_text(text,memory):
     from bot import x_length,sounds_like_ai
     if not isinstance(text,str) or not text.strip() or x_length(text)>280 or sounds_like_ai(text):
@@ -153,7 +181,7 @@ def acceptable_text(text,memory):
         return False
     normal=' '.join(text.casefold().split())
     earlier=[p.get('text','') for p in memory]+list(EXAMPLES)
-    return not any(SequenceMatcher(None,normal,' '.join(t.casefold().split())).ratio()>.77 for t in earlier)
+    return not any(_echoes(normal, t) for t in earlier)
 
 
 def choose(model,sources,trends,memory,feedback=()):
@@ -182,6 +210,7 @@ Keep topic and argument under 350 characters each."""
         plan = model.ask(retry_instruction, {**args, 'articles': [], 'trend_signals': []}, Plan)
         ideas = ranked_topics(plan, [])[:2]
     print(f'Eligible ideas for drafting: {len(ideas)}', flush=True)
+    fallback=[]
     for idea in ideas:
         generated=model.ask("""Generate 3 distinct original standalone candidates for this idea.
 Return {texts:[string,string,string]}. Use only the given evidence. No invented eyewitness details,
@@ -215,12 +244,22 @@ A missing trend list has no bearing on the reliability of the cited reporting.""
             if not isinstance(r,dict) or type(r.get('index'))!=int or not 0<=r['index']<len(texts):
                 continue
             scores=[r.get(key) for key in ('voice','insight','originality')]
-            if not all(type(v)==int and 4<=v<=5 for v in scores):
+            if not all(type(v)==int and 0<=v<=5 for v in scores):
                 continue
-            if all(r.get(k) is True for k in ('verified','personal_supported','distinct','policy_ok')):
+            if not all(r.get(k) is True for k in REQUIRED_FLAGS):
+                continue
+            voice,insight,originality=scores
+            if min(scores)>=STRICT_MIN:
                 passing.append((sum(scores),r['index']))
+            elif voice>=FALLBACK_VOICE_MIN and min(insight,originality)>=FALLBACK_SECONDARY_MIN:
+                fallback.append((sum(scores),texts[r['index']],idea))
         if passing:
             score,index=max(passing)
             return dict(text=texts[index],topic=idea['topic'],argument=idea['argument'],format=idea['format'],
                         sources=idea['sources'],quality=score,kind=idea['kind'])
+    if ALLOW_FALLBACK and fallback:
+        score,text,idea=max(fallback,key=lambda c:c[0])
+        print(f'No strict pass; posting best on-voice fallback (quality {score})', flush=True)
+        return dict(text=text,topic=idea['topic'],argument=idea['argument'],format=idea['format'],
+                    sources=idea['sources'],quality=score,kind=idea['kind'])
     raise ValueError('quality_threshold')
