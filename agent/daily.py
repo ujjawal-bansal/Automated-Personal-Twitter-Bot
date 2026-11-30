@@ -7,7 +7,7 @@ from datetime import datetime,time,timedelta
 
 from agent.editorial import Model, ModelTemporarilyUnavailable, choose
 from agent.research import discover
-from agent.store import Ledger, TZ, compact
+from agent.store import Ledger, MULTILINE_BEFORE_ONE_LINER, TZ, compact
 
 
 def clock():
@@ -50,8 +50,10 @@ def draft(store,day,memory,shadow=False):
         trends=trend_signals()
     except Exception:
         trends=[]
-    feedback = store.feedback() if store else []
-    return choose(Model(),discover(clock()),trends,memory,feedback)
+    state = store.load()[1] if store else {}
+    allow_one_liner = state.get('multiline_streak', 0) >= MULTILINE_BEFORE_ONE_LINER
+    return choose(Model(), discover(clock()), trends, memory, state.get('feedback', []),
+                  allow_one_liner=allow_one_liner)
 
 
 def run(store,publisher,generate=draft,now=clock,force=False):

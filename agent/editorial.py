@@ -7,6 +7,7 @@ from collections import Counter
 from functools import lru_cache
 
 import config
+from bot import is_multiline
 from agent.originality import comparison_text, echoes
 from agent.profile import EXAMPLES, PROFILE, STYLE_ANCHORS
 from agent.responses import Plan, Drafts, Review
@@ -179,20 +180,22 @@ def acceptable_text(text,memory):
     return not any(echoes(normal, old) for old in earlier)
 
 
-def review_idea(model, idea, context, feedback, memory, trends):
+def review_idea(model, idea, context, feedback, memory, trends, layout, allow_one_liner):
     generated=model.ask("""Generate 3 distinct original standalone candidates for this idea.
 Return {texts:[string,string,string]}. Use only the given evidence. No invented eyewitness details,
 no new personal opinions on a public figure. For evergreen use an observation or clearly framed question.
-Give the three different shapes: a bare one-liner, a version in the language the thought wants
-(Hinglish in Roman script, Hindi in Devanagari, or English), and one that keeps a single concrete detail.
+Follow the requested layout. Use real newlines between complete beats, such as a detail and
+a reaction. Never chop a phrase in half just to create a line break. Keep each post within
+280 weighted characters including its newlines. Choose Hinglish, Hindi or English naturally.
 Let the language and casing follow the thought. Borrow the rhythm, and give it a new premise.
 Do not translate an old line or reuse its central image or punchline with different nouns.
 Stop as soon as the thought lands; no moral, no explanation of the joke.""",
-        dict(idea=idea,history=context[:12],author_feedback=feedback), Drafts, temperature=.9)
+        dict(idea=idea,history=context[:12],author_feedback=feedback,layout=layout), Drafts, temperature=.9)
     texts=generated.get('texts',[])
     if not isinstance(texts,list):
         return [], []
-    texts=list(dict.fromkeys(t.strip() for t in texts[:3] if acceptable_text(t,memory)))
+    texts = list(dict.fromkeys(t.strip() for t in texts[:3] if acceptable_text(t, memory)
+                              and (allow_one_liner or is_multiline(t))))
     if not texts:
         return [], []
     review=model.ask("""Independently evaluate each draft against the author profile, the style anchors, source
@@ -213,11 +216,13 @@ A missing trend list has no bearing on the reliability of the cited reporting.""
     return texts, review.get('reviews', [])
 
 
-def choose(model,sources,trends,memory,feedback=()):
+def choose(model,sources,trends,memory,feedback=(), *, allow_one_liner=False):
     context=recent_context(memory)
-    args=dict(articles=sources, trend_signals=trends, history=context, author_feedback=feedback)
+    layout = ("Aim for two to four natural lines. One candidate may be a one-liner if it lands better."
+              if allow_one_liner else "Every candidate needs two or more natural lines. Usually two to four.")
+    args=dict(articles=sources, trend_signals=trends, history=context, author_feedback=feedback, layout=layout)
     plan_instruction = """Propose four distinct ideas. Include at least one evergreen observation even on a busy news day.
-Use the other slots for timely ideas when the supplied reports support them.
+Choose ideas suited to the requested layout. Use timely ideas when the reports support them.
 Scan developments in India and globally across politics, society, economics, technology and culture.
 Use trend names and recurring coverage to spot debates; neither proves a claim or the author's opinion.
 Rank by a specific link to the author's interests, including newer interests in author_feedback.
@@ -241,7 +246,7 @@ Keep topic and argument under 350 characters each."""
     fallback=[]
     for idea in ideas:
         try:
-            texts, reviews = review_idea(model, idea, context, feedback, memory, trends)
+            texts, reviews = review_idea(model, idea, context, feedback, memory, trends, layout, allow_one_liner)
         except ModelTemporarilyUnavailable:
             if ALLOW_FALLBACK and fallback:
                 break

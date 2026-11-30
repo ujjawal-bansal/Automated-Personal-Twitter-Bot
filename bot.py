@@ -30,6 +30,11 @@ def x_length(text):
     return n
 
 
+def is_multiline(text):
+    """Count explicit lines with words, including Hindi, rather than screen wrapping."""
+    return sum(any(char.isalnum() for char in line) for line in text.split('\n')) >= 2
+
+
 def sounds_like_ai(text):
     """Returns the first banned phrase found (see config.BANNED_PATTERNS), or None."""
     for pattern in config.BANNED_PATTERNS:

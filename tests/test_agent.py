@@ -12,7 +12,7 @@ from agent.publisher import Rejected
 from agent.store import Ledger, TZ, compact, fingerprint
 
 NOW=datetime(2026,11,24,17,tzinfo=TZ)
-DRAFT=dict(text='A city can tell the time by its loudspeakers.',topic='public space',
+DRAFT=dict(text='No clock in the square.\nThe loudspeakers keep time.',topic='public space',
            argument='sound as a clock',format='observation',kind='evergreen')
 
 
@@ -278,7 +278,7 @@ def _review(voice, insight, originality, **flags):
 
 
 class QualityGate(unittest.TestCase):
-    DRAFT_TEXT = 'Ande ubalte waqt hi zindagi ke sabse bade sawaal aate h'
+    DRAFT_TEXT = 'Ande ubal rahe h..\nAbhi hi saare sawaal aane the'
 
     def _run(self, review):
         model = FakeModel([_evergreen_plan(), {'texts': [self.DRAFT_TEXT]}, review])
@@ -316,10 +316,53 @@ class QualityGate(unittest.TestCase):
         self.assertEqual(editorial.choose(model, [], [], [])['text'], self.DRAFT_TEXT)
 
 
+class Layout(unittest.TestCase):
+    def test_only_intentional_lines_reach_review_on_multiline_slots(self):
+        import bot
+        single = 'Ek aur notice board khaali hai.'
+        multi = 'Station ki ghadi bandh hai.\nफिर भी सब उसी को देख रहे हैं।'
+        model = Mock()
+        model.ask.side_effect = [_evergreen_plan(), {'texts': [single, single + '\n..', multi]},
+                                 _review(4, 3, 3)]
+        post = editorial.choose(model, [], [], [])
+        self.assertEqual(model.ask.call_args_list[-1].args[1]['texts'], [multi])
+        self.assertEqual(post['text'], multi)
+        self.assertFalse(bot.is_multiline(single + '\n   \n'))
+
+    def test_newlines_count_toward_weighted_limit(self):
+        at_limit = '界' * 100 + '\n' + 'a' * 79
+        self.assertTrue(editorial.acceptable_text(at_limit, []))
+        self.assertFalse(editorial.acceptable_text(at_limit + 'b', []))
+
+    def test_format_rotation_counts_only_confirmed_posts(self):
+        state = {'topics': [], 'slot': None}
+        store = Ledger.__new__(Ledger)
+        store.load = lambda: (None, state)
+        store.update = lambda change: change(state)
+        multi = 'Ghadi dekhi.\nPlatform pe waqt kuch aur hai.'
+        single = 'Platform pe waqt kuch aur hai.'
+        for i in range(6):
+            day = NOW.date() + timedelta(days=i)
+            state = compact(state, str(day))
+            expected = single if i == 4 else multi
+            model = FakeModel([_evergreen_plan(), {'texts': [single, multi]}, _review(5, 5, 5)])
+            with patch.object(daily, 'Model', return_value=model), patch.object(daily, 'discover', return_value=[]), patch.object(daily, 'trend_signals', return_value=[]):
+                post = daily.draft(store, day, [])
+            self.assertEqual(post['text'], expected)
+            with patch('agent.store.datetime', wraps=datetime) as state_time:
+                state_time.now.return_value = NOW + timedelta(days=i)
+                self.assertTrue(store.claim(day, 'worker'))
+                self.assertTrue(store.intent(day, 'worker', post))
+            count = state.get('multiline_streak', 0)
+            self.assertEqual(count, i if i < 5 else 0)
+            store.finish(day, str(i))
+            store.finish(day, str(i))  # A repeated acknowledgement counts once.
+
+
 class AntiCopy(unittest.TestCase):
     def test_only_the_new_candidate_reaches_review_and_fallback(self):
-        new = 'Metro ka announcement bhi beech mein saans leta h'
-        copied = 'Today I learned.. Grief is just love. Something to think about.'
+        new = 'Agla station..\nMetro ka announcement bhi beech mein saans leta h'
+        copied = 'Today I learned..\nGrief is just love. Something to think about.'
         model = Mock()
         model.ask.side_effect = [_evergreen_plan(), {'texts': [copied, new]}, _review(4, 3, 3)]
         post = editorial.choose(model, [], [], [])

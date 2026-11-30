@@ -78,6 +78,13 @@ His most-liked posts were all short: "On my way to exercise my fundamental right
 protest", "Dhoondne pe bhagwan mil jayenge lekin ek educated bjp supporter nhi milega". Wit
 compressed into one line beats an argued paragraph.
 
+## Current preference for generated posts
+
+Most posts should have two or more intentional lines. Two to four usually gives a setup,
+a turn or a short verse enough room. Keep a single idea within 280 weighted characters,
+including the breaks. An occasional one-liner can stand on its own. The archive statistics
+below describe past writing.
+
 ## How he writes
 
 - **Short.** Median original post is 9 words; quote posts 6; replies 5. A longer post is
