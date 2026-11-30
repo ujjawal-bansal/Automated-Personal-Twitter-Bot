@@ -1,0 +1,94 @@
+name: Generate four private previews
+on:
+  push:
+    branches: [preview/four-drafts-91bfb83]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Generate and review previews
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
+          DRY_RUN: 'true'
+        run: |
+          python - <<'PY'
+          import base64
+          import json
+          from pathlib import Path
+          import subprocess
+          import time
+          from agent.daily import clock, draft
+          from agent.editorial import ModelTemporarilyUnavailable
+          from agent.store import compact
+          from bot import HISTORY_FILE, load_json
+          
+          cert = Path("preview-recipient.pem")
+          cert.write_text("""-----BEGIN CERTIFICATE-----
+          MIIEHTCCAoWgAwIBAgIUPe7yHSwfZ98m9AqyrHANPthUOmAwDQYJKoZIhvcNAQEL
+          BQAwHjEcMBoGA1UEAwwTUHJpdmF0ZURyYWZ0UHJldmlldzAeFw0yNjExMzAxODIz
+          MDBaFw0yNjEyMDIxODIzMDBaMB4xHDAaBgNVBAMME1ByaXZhdGVEcmFmdFByZXZp
+          ZXcwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQCqblFauKlRGKGGcxgq
+          VSNTHeL+hBrVLFrWNYasrqs2/txvDI12R53s/QFv+3Mr1N2VKuhl8by566H05dkV
+          bB5B8/IvYfBaVfCk9CmS2QR5lw2KNYfmdm4UuZqmffEUBtHM0dnZbtGHe1SDQ1xM
+          Kfqf540sSGZVzU73Jo9JA+oP/On7yvBeaLNGiLox4USNAXMVwcD5yybouQoK3RBb
+          0Id1LuC69UHjIVHIzFr9yzpylV0c0b12SdJ5pVXQVklTpkxKlfa7RYSkB8uSg8tC
+          Xx3ixFl0eOAFEtMbyolXH+y+jG75GpkR6f05bRWTBjGWAV7NfSZG1bmBuNufTvMc
+          HFOskoAOjz9LIL9Hbji4AZBQMRk3XiSeN/MedKJyyrFliOWVnV17JRcM2GtCiBxI
+          0BsO04Z5IckHVysSraAiiA7NSL3Wuvla19tFJ9S4tvPi0iybdWiq2lbbt18fSIuD
+          j21eXwYh04AApXoU1+7Nz2LfcvCpQF5p4a0vLbOCF5oKkgcCAwEAAaNTMFEwHQYD
+          VR0OBBYEFDhMtG0sdV0ijylh14jW2GwQTTJMMB8GA1UdIwQYMBaAFDhMtG0sdV0i
+          jylh14jW2GwQTTJMMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggGB
+          AKGvDviA8XwdMb6n6VSCSnDhgjvFnneoN+xVUJej1qKw0shtH+lkm2I1hyokKzXd
+          JmLXdvB1G1XUMDM1jko9BB7D0RSpCcy8sgjafl7GQVQDomeo/RcttAYac9Ciieh5
+          WQva0wd14WyRMqWuJssynwkcIWkt6keI80JvrV2X6NRDVAztMKr5dcfh9UAWAwHi
+          RNxdnvUm7oCMZTX/mGd/Cp4YXmDKR1HFIfTlz2Mb5EScM24Lgs4M5yf9znLea2q9
+          CQSyVrJSrhM8qymAdcGLj3XzJ0HSXn+UhBKeKBwmKAtzBus0fYfRZejsx9lyiUkQ
+          d5ilhn0GTQIINj2xBk/8W6mYseE477TfRPUBOi1iOuFG5Tbma1BIrYoSCnQYfC2Q
+          FSrJ6+feNUdmUabq3VinTvaqoo/sMlmwpf68XNAUS6lLPok3pqXGgIN185iF8RVX
+          2QeuPnp9TEWp0YyXqf/VYyCZPMu9lrQJ8Y1n5Y3RUv4DxLZPRQ/6qtTcdEnxHI24
+          iw==
+          -----END CERTIFICATE-----
+          """)
+          day = clock().date()
+          posts = load_json(HISTORY_FILE, {"posts": []})["posts"]
+          topics = compact({"posts": posts, "slots": {}}, str(day))["topics"]
+          memory = [{"topic": t} for t in reversed(topics)]
+          accepted = 0
+          for attempt in range(8):
+              try:
+                  post = draft(None, day, memory, shadow=True)
+              except ModelTemporarilyUnavailable:
+                  print("Generation temporarily unavailable", flush=True)
+                  time.sleep(20)
+                  continue
+              except ValueError as exc:
+                  if str(exc) != "quality_threshold":
+                      raise
+                  print("No approved draft on this attempt", flush=True)
+                  continue
+              payload = json.dumps({"text": post["text"], "quality": post["quality"]}, ensure_ascii=False).encode()
+              envelope = subprocess.run(
+                  ["openssl", "cms", "-encrypt", "-binary", "-aes256", "-outform", "DER", str(cert)],
+                  input=payload, stdout=subprocess.PIPE, check=True,
+              ).stdout
+              print("PREVIEW_ENVELOPE " + base64.b64encode(envelope).decode(), flush=True)
+              memory.insert(0, post)
+              accepted += 1
+              if accepted == 4:
+                  break
+          print(f"Approved previews: {accepted}/4", flush=True)
+          if accepted != 4:
+              raise SystemExit(1)
+          PY
