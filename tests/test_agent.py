@@ -55,6 +55,16 @@ class Pipeline(unittest.TestCase):
         self.gen.assert_not_called()
         self.pub.send.assert_not_called()
 
+    def test_x_rejection_reports_only_the_status(self):
+        from agent.publisher import Publisher
+        pub = Publisher.__new__(Publisher)
+        pub.base = 'https://api.x.com/2/'
+        pub.session = Mock()
+        pub.session.post.return_value = Mock(status_code=403, text='private response body')
+        with patch('builtins.print') as output, self.assertRaisesRegex(Rejected, 'x_rejected_403'):
+            pub.send('private draft')
+        output.assert_called_once_with('X rejected the publish request: HTTP 403', flush=True)
+
     def test_explicit_rejection(self):
         self.pub.send.side_effect=Rejected('x_rejected_429')
         with self.assertRaises(Rejected):
@@ -297,7 +307,58 @@ class QualityGate(unittest.TestCase):
                 self._run(_review(4, 3, 3))
 
 
+    def test_reviewed_fallback_survives_outage_on_second_idea(self):
+        plan = _evergreen_plan()
+        plan['ideas'].append(dict(plan['ideas'][0], topic='library notices'))
+        model = Mock()
+        model.ask.side_effect = [plan, {'texts': [self.DRAFT_TEXT]}, _review(4, 3, 3),
+                                 editorial.ModelTemporarilyUnavailable()]
+        self.assertEqual(editorial.choose(model, [], [], [])['text'], self.DRAFT_TEXT)
+
+
 class AntiCopy(unittest.TestCase):
+    def test_only_the_new_candidate_reaches_review_and_fallback(self):
+        new = 'Metro ka announcement bhi beech mein saans leta h'
+        copied = 'Today I learned.. Grief is just love. Something to think about.'
+        model = Mock()
+        model.ask.side_effect = [_evergreen_plan(), {'texts': [copied, new]}, _review(4, 3, 3)]
+        post = editorial.choose(model, [], [], [])
+        self.assertEqual(model.ask.call_args_list[-1].args[1]['texts'], [new])
+        self.assertEqual(post['text'], new)
+
+    def test_all_short_style_examples_resist_padding(self):
+        for text in editorial.EXAMPLES:
+            if len(text.split()) <= 12:
+                with self.subTest(text=text):
+                    self.assertFalse(editorial.acceptable_text(
+                        'Reading this between lectures today.. ' + text + ' ..remember this one?', []))
+
+    def test_copying_survives_cosmetic_changes_in_three_scripts(self):
+        for line in ('GRIEF, is.. just LOVE!', 'KAASH BC itna.. passionately pdhai krli hoti!',
+                     'प्रेम तभी जीवित रहता है जब उसमें स्वतंत्रता हो',
+                     'लैट्रिन is a very sophisticated WORD', 'अप्प दीपो भव'):
+            with self.subTest(line=line):
+                self.assertFalse(editorial.acceptable_text(
+                    'Found this in an old notebook.. ' + line + ' ..on the back cover', []))
+
+    def test_shared_words_do_not_block_a_new_observation(self):
+        for draft in ('Grief makes the calendar surprisingly specific.',
+                      'Jagjit Singh ke gaane shuffle pe sunna bhi thoda disrespectful lagta h',
+                      'प्रेम और स्वतंत्रता पर बहस करते करते आखिरी मेट्रो छूट गई'):
+            self.assertTrue(editorial.acceptable_text(draft, []), draft)
+
+    def test_historical_bot_text_is_checked_without_incoming_memory(self):
+        with patch.object(editorial, 'historical_texts', return_value=('Kal metro mein ghazal baj rahi thi',)):
+            self.assertFalse(editorial.acceptable_text(
+                'A line from years ago. Kal metro mein ghazal baj rahi thi. Funny how that works.', []))
+
+    def test_padded_clause_is_caught_at_word_boundaries(self):
+        old = 'Flowers in a thermos. Someone left the spare key under the harmonium. Three receipts for tea.'
+        new = 'Notice from the music room. The spare key under the harmonium has vanished again.'
+        self.assertFalse(editorial.acceptable_text(new, [{'text': old}]))
+        from agent.originality import comparison_text, echoes
+        self.assertFalse(echoes(comparison_text('An unrelated sentence about whether grief is just lovelessness after a while'), 'Grief is just love'))
+
     def test_clause_lifted_from_a_long_example_is_rejected(self):
         from agent import profile
         multiline = next(e for e in profile.EXAMPLES if 'give them a name' in e)

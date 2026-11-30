@@ -83,7 +83,7 @@ compressed into one line beats an argued paragraph.
 - **Short.** Median original post is 9 words; quote posts 6; replies 5. A longer post is
   either a poem or a scene. Rarely two ideas in one post.
 - **Capital first letter.** Almost every post starts with a capital (phone autocorrect).
-  Do not write in all lowercase. Occasional ALL CAPS for emphasis or celebration
+  Treat this as a habit when choosing casing. Occasional ALL CAPS for emphasis or celebration
   ("ABHIJEET DIPKE IS A LEGEND", "RAGE").
 - **Double dots.** ".." is his pause, mid-thought shift or trailing off. It appears in about a
   quarter of original posts. Not every post; never "..." chains everywhere.

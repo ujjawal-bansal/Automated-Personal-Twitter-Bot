@@ -4,9 +4,10 @@ import random
 import re
 import time
 from collections import Counter
-from difflib import SequenceMatcher
+from functools import lru_cache
 
 import config
+from agent.originality import comparison_text, echoes
 from agent.profile import EXAMPLES, PROFILE, STYLE_ANCHORS
 from agent.responses import Plan, Drafts, Review
 from pydantic import ValidationError
@@ -158,19 +159,11 @@ def ranked_topics(obj, sources):
     return [v for _,v in sorted(choices,key=lambda pair:-pair[0])]
 
 
-def _echoes(normal, other):
-    """True when `normal` repeats an earlier post. Catches a whole-post resemblance
-    (ratio) and a long verbatim run lifted from a longer line, e.g. a single clause
-    copied out of a multi-line archive example."""
-    other_n = ' '.join(other.casefold().split())
-    if not other_n:
-        return False
-    sm = SequenceMatcher(None, normal, other_n)
-    if sm.ratio() > .77:
-        return True
-    match = sm.find_longest_match(0, len(normal), 0, len(other_n))
-    shorter = min(len(normal), len(other_n))
-    return shorter > 0 and match.size >= 28 and match.size / shorter >= .6
+@lru_cache(maxsize=1)
+def historical_texts():
+    from bot import HISTORY_FILE, load_json
+    return tuple(p['text'] for p in load_json(HISTORY_FILE, {'posts': []})['posts']
+                 if isinstance(p.get('text'), str) and p['text'])
 
 
 def acceptable_text(text,memory):
@@ -179,9 +172,45 @@ def acceptable_text(text,memory):
         return False
     if re.search(r'https?://|www\.|(?:^|\s)[@#]|[<>]|[\x00-\x08]',text,re.I):
         return False
-    normal=' '.join(text.casefold().split())
-    earlier=[p.get('text','') for p in memory]+list(EXAMPLES)
-    return not any(_echoes(normal, t) for t in earlier)
+    normal = comparison_text(text)
+    earlier = [*EXAMPLES, *historical_texts(), *(p.get('text', '') for p in memory)]
+    if not normal:
+        return not any(text.strip() == old.strip() for old in earlier)
+    return not any(echoes(normal, old) for old in earlier)
+
+
+def review_idea(model, idea, context, feedback, memory, trends):
+    generated=model.ask("""Generate 3 distinct original standalone candidates for this idea.
+Return {texts:[string,string,string]}. Use only the given evidence. No invented eyewitness details,
+no new personal opinions on a public figure. For evergreen use an observation or clearly framed question.
+Give the three different shapes: a bare one-liner, a version in the language the thought wants
+(Hinglish in Roman script, Hindi in Devanagari, or English), and one that keeps a single concrete detail.
+Let the language and casing follow the thought. Borrow the rhythm, and give it a new premise.
+Do not translate an old line or reuse its central image or punchline with different nouns.
+Stop as soon as the thought lands; no moral, no explanation of the joke.""",
+        dict(idea=idea,history=context[:12],author_feedback=feedback), Drafts, temperature=.9)
+    texts=generated.get('texts',[])
+    if not isinstance(texts,list):
+        return [], []
+    texts=list(dict.fromkeys(t.strip() for t in texts[:3] if acceptable_text(t,memory)))
+    if not texts:
+        return [], []
+    review=model.ask("""Independently evaluate each draft against the author profile, the style anchors, source
+excerpts, newer author feedback and recent topics. Voice 5 means it could sit among the style
+anchors unnoticed; give 3 or less if a generic philosophy or motivation page could have posted it,
+if it is polished like an essay, explains itself, or exaggerates his habits. Mark distinct false if
+it reuses a distinctive premise, metaphor or punchline from an example, even across scripts
+or languages. Shared subject matter, cadence and ordinary phrases are fine. For each factual claim verify
+support in two genuinely independent reports; reject if incomplete, syndicated, speculative, stale
+or disputed. Evergreen must stand without factual verification. Reject invented first-person
+experiences, ungrounded viewpoints, quotation, abuse, or recycled argument even across languages.
+Return {reviews:[{index:0,voice:0..5,insight:0..5,originality:0..5,verified:true/false,
+personal_supported:true/false,distinct:true/false,policy_ok:true/false,reason:string}]}.
+For timely drafts, check the context and any relevant alternative interpretation. Reject sensational
+framing, an unsupported side in a debate, or an angle driven solely by popularity.
+A missing trend list has no bearing on the reliability of the cited reporting.""",
+        dict(idea=idea,texts=texts,history=context,trend_signals=trends,author_feedback=feedback), Review)
+    return texts, review.get('reviews', [])
 
 
 def choose(model,sources,trends,memory,feedback=()):
@@ -193,9 +222,8 @@ Scan developments in India and globally across politics, society, economics, tec
 Use trend names and recurring coverage to spot debates; neither proves a claim or the author's opinion.
 Rank by a specific link to the author's interests, including newer interests in author_feedback.
 An interest is not enough: each idea needs the specific detail, contradiction or absurdity that
-would make him stop scrolling. Spread the four ideas across different registers from the profile
-(a joke or everyday absurdity, a political jab, a love or longing line, a flat one-liner, a short
-Hindi verse...). Do not let more than one lean on philosophy or spirituality.
+would make him stop scrolling. Choose subjects and registers freely. An archive example can
+show what he notices, but each idea needs its own observation, scene or question.
 For timely ideas find two independent publishers reporting the same core fact. Wire copies count once.
 Return zero-based source_ids and an exact excerpt from each summary or background in matching order.
 In context_excerpt include an exact passage from one of those bodies explaining the history, policy,
@@ -212,35 +240,14 @@ Keep topic and argument under 350 characters each."""
     print(f'Eligible ideas for drafting: {len(ideas)}', flush=True)
     fallback=[]
     for idea in ideas:
-        generated=model.ask("""Generate 3 distinct original standalone candidates for this idea.
-Return {texts:[string,string,string]}. Use only the given evidence. No invented eyewitness details,
-no new personal opinions on a public figure. For evergreen use an observation or clearly framed question.
-Give the three different shapes: a bare one-liner, a version in the language the thought wants
-(Hinglish in Roman script, Hindi in Devanagari, or English), and one that keeps a single concrete detail.
-Start with a capital letter. Stop as soon as the thought lands; no moral, no explanation of the joke.""",
-            dict(idea=idea,history=context[:12],author_feedback=feedback), Drafts, temperature=.9)
-        texts=generated.get('texts',[])
-        if not isinstance(texts,list):
-            continue
-        texts=list(dict.fromkeys(t.strip() for t in texts[:3] if acceptable_text(t,memory)))
-        if not texts:
-            continue
-        review=model.ask("""Independently evaluate each draft against the author profile, the style anchors, source
-excerpts, newer author feedback and recent topics. Voice 5 means it could sit among the style
-anchors unnoticed; give 3 or less if a generic philosophy or motivation page could have posted it,
-if it is polished like an essay, explains itself, or exaggerates his habits. Mark distinct false if
-it copies or paraphrases a style anchor. For each factual claim verify
-support in two genuinely independent reports; reject if incomplete, syndicated, speculative, stale
-or disputed. Evergreen must stand without factual verification. Reject invented first-person
-experiences, ungrounded viewpoints, quotation, abuse, or recycled argument even across languages.
-Return {reviews:[{index:0,voice:0..5,insight:0..5,originality:0..5,verified:true/false,
-personal_supported:true/false,distinct:true/false,policy_ok:true/false,reason:string}]}.
-For timely drafts, check the context and any relevant alternative interpretation. Reject sensational
-framing, an unsupported side in a debate, or an angle driven solely by popularity.
-A missing trend list has no bearing on the reliability of the cited reporting.""",
-            dict(idea=idea,texts=texts,history=context,trend_signals=trends,author_feedback=feedback), Review)
+        try:
+            texts, reviews = review_idea(model, idea, context, feedback, memory, trends)
+        except ModelTemporarilyUnavailable:
+            if ALLOW_FALLBACK and fallback:
+                break
+            raise
         passing=[]
-        for r in review.get('reviews',[]):
+        for r in reviews:
             if not isinstance(r,dict) or type(r.get('index'))!=int or not 0<=r['index']<len(texts):
                 continue
             scores=[r.get(key) for key in ('voice','insight','originality')]
