@@ -10,9 +10,12 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
+from bot import is_multiline
+
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo('Asia/Kolkata')
+MULTILINE_BEFORE_ONE_LINER = 4
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,8 +43,11 @@ def compact(state, day):
         slot = slot.copy()
         draft = slot.pop('draft')
         if slot['state'] == 'sending':
-            slot.update(topic=draft['topic'], digest=fingerprint(draft['text']))
+            slot.update(topic=draft['topic'], digest=fingerprint(draft['text']),
+                        multiline=is_multiline(draft['text']))
     result = dict(slot=slot, topics=topics[-10:])
+    if state.get('multiline_streak'):
+        result['multiline_streak'] = state['multiline_streak']
     if state.get('feedback'):
         result['feedback'] = state['feedback']
     return result
@@ -131,7 +137,7 @@ class Ledger:
             if now.date() != day or datetime.fromisoformat(slot['lease_until']) <= now:
                 return False
             slot.update(state='sending', topic=draft['topic'], digest=fingerprint(draft['text']),
-                        intent_at=now.isoformat())
+                        intent_at=now.isoformat(), multiline=is_multiline(draft['text']))
             return True
         return self.update(prepare)
 
@@ -140,6 +146,11 @@ class Ledger:
             slot = state['slot']
             if not slot or slot['day'] != str(day) or slot['state'] != 'sending':
                 return False
+            if slot.get('multiline'):
+                state['multiline_streak'] = min(MULTILINE_BEFORE_ONE_LINER,
+                                                state.get('multiline_streak', 0) + 1)
+            else:
+                state.pop('multiline_streak', None)
             state['topics'] = (state['topics'] + [slot['topic']])[-10:]
             state['slot'] = dict(day=str(day), state='published', tweet_id=str(tweet_id))
             return True

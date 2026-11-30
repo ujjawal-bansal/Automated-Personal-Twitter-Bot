@@ -32,6 +32,7 @@ class Publisher:
             payload['media']={'media_ids':[str(media_id)]}
         r=self.session.post(self.base+'tweets',json=payload,timeout=(5,15),allow_redirects=False)
         if r.status_code in (400,401,402,403,422,429):
+            print(f'X rejected the publish request: HTTP {r.status_code}', flush=True)
             raise Rejected(f'x_rejected_{r.status_code}')
         r.raise_for_status()
         ident=r.json()['data']['id']
