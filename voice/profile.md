@@ -85,6 +85,13 @@ a turn or a short verse enough room. Keep a single idea within 280 weighted char
 including the breaks. An occasional one-liner can stand on its own. The archive statistics
 below describe past writing.
 
+Two kinds of drafts earned especially strong approval in the author's preview:
+- A quiet reflection where the second line lets the reader see the same feeling differently.
+- Dry civic satire where a plain, almost throwaway ending exposes the absurdity in a public decision.
+
+Use these as examples of taste when choosing between strong drafts. Vary the subjects, language
+and sentence shapes. Find a fresh observation each time.
+
 ## How he writes
 
 - **Short.** Median original post is 9 words; quote posts 6; replies 5. A longer post is
