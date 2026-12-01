@@ -187,7 +187,8 @@ no new personal opinions on a public figure. For evergreen use an observation or
 Follow the requested layout. Use real newlines between complete beats, such as a detail and
 a reaction. Never chop a phrase in half just to create a line break. Keep each post within
 280 weighted characters including its newlines. Choose Hinglish, Hindi or English naturally.
-Let the language and casing follow the thought. Borrow the rhythm, and give it a new premise.
+Let the language and casing follow the thought. In Hinglish, use phrasing the author could say aloud. A technical term belongs when the observation calls for it.
+For a joke, let the second beat follow from a recognizable detail in the first. Two interests in the profile are not a setup and a punchline. A quiet observation can end without a joke.
 Do not translate an old line or reuse its central image or punchline with different nouns.
 Stop as soon as the thought lands; no moral, no explanation of the joke.""",
         dict(idea=idea,history=context[:12],author_feedback=feedback,layout=layout), Drafts, temperature=.9)
@@ -201,7 +202,10 @@ Stop as soon as the thought lands; no moral, no explanation of the joke.""",
     review=model.ask("""Independently evaluate each draft against the author profile, the style anchors, source
 excerpts, newer author feedback and recent topics. Voice 5 means it could sit among the style
 anchors unnoticed; give 3 or less if a generic philosophy or motivation page could have posted it,
-if it is polished like an essay, explains itself, or exaggerates his habits. Mark distinct false if
+if it is polished like an essay, explains itself, or exaggerates his habits. Give voice 3 or less
+when the Hinglish sounds translated or the joke depends solely on pairing unrelated interests.
+Ask what connects the ending to the setup in the text itself. Dry understatement and unexpected
+comparisons work when a reader can see that connection. Mark distinct false if
 it reuses a distinctive premise, metaphor or punchline from an example, even across scripts
 or languages. Shared subject matter, cadence and ordinary phrases are fine. For each factual claim verify
 support in two genuinely independent reports; reject if incomplete, syndicated, speculative, stale
