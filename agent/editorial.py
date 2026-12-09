@@ -167,20 +167,55 @@ def historical_texts():
                  if isinstance(p.get('text'), str) and p['text'])
 
 
-def acceptable_text(text,memory):
-    from bot import x_length,sounds_like_ai
-    if not isinstance(text,str) or not text.strip() or x_length(text)>280 or sounds_like_ai(text):
-        return False
-    if re.search(r'https?://|www\.|(?:^|\s)[@#]|[<>]|[\x00-\x08]',text,re.I):
-        return False
+def text_issue(text, memory):
+    from bot import x_length, sounds_like_ai
+    if not isinstance(text, str) or not text.strip():
+        return 'empty'
+    if x_length(text) > 280:
+        return 'over_limit'
+    if sounds_like_ai(text):
+        return 'stock_phrase'
+    if re.search(r'https?://|www\.|(?:^|\s)[@#]|[<>]|[\x00-\x08]', text, re.I):
+        return 'invalid_format'
     normal = comparison_text(text)
     earlier = [*EXAMPLES, *historical_texts(), *(p.get('text', '') for p in memory)]
     if not normal:
-        return not any(text.strip() == old.strip() for old in earlier)
-    return not any(echoes(normal, old) for old in earlier)
+        return 'no_words'
+    if any(echoes(normal, old) for old in earlier):
+        return 'copy'
+    return None
 
 
-def review_idea(model, idea, context, feedback, memory, trends, layout, allow_one_liner):
+def acceptable_text(text, memory):
+    return text_issue(text, memory) is None
+
+
+def assess(item, reviews):
+    """A missing or conflicting verdict cannot qualify a draft for fallback."""
+    if len(reviews) != 1:
+        item['decision'] = 'duplicate_review' if reviews else 'missing_review'
+        return
+    review = reviews[0]
+    scores = {k: review.get(k) for k in ('voice', 'insight', 'originality')}
+    if not all(type(n) is int and 0 <= n <= 5 for n in scores.values()):
+        item['decision'] = 'invalid_scores'
+        return
+    item['scores'] = scores
+    item['reason'] = str(review.get('reason', ''))[:400]
+    failed = [k for k in REQUIRED_FLAGS if review.get(k) is not True]
+    if failed:
+        item['decision'] = 'failed_checks'
+        item['reason'] = ', '.join(failed) + '. ' + item['reason']
+    elif min(scores.values()) >= STRICT_MIN:
+        item['decision'] = 'strict'
+    elif (ALLOW_FALLBACK and scores['voice'] >= FALLBACK_VOICE_MIN
+          and min(scores['insight'], scores['originality']) >= FALLBACK_SECONDARY_MIN):
+        item['decision'] = 'fallback'
+    else:
+        item['decision'] = 'low_scores'
+
+
+def review_idea(model, idea, context, feedback, memory, trends, layout, allow_one_liner, candidates):
     generated=model.ask("""Generate 3 distinct original standalone candidates for this idea.
 Return {texts:[string,string,string]}. Use only the given evidence. No invented eyewitness details,
 no new personal opinions on a public figure. For evergreen use an observation or clearly framed question.
@@ -192,13 +227,23 @@ For a joke, let the second beat follow from a recognizable detail in the first. 
 Do not translate an old line or reuse its central image or punchline with different nouns.
 Stop as soon as the thought lands; no moral, no explanation of the joke.""",
         dict(idea=idea,history=context[:12],author_feedback=feedback,layout=layout), Drafts, temperature=.9)
-    texts=generated.get('texts',[])
-    if not isinstance(texts,list):
-        return [], []
-    texts = list(dict.fromkeys(t.strip() for t in texts[:3] if acceptable_text(t, memory)
-                              and (allow_one_liner or is_multiline(t))))
-    if not texts:
-        return [], []
+    eligible = []
+    seen = set()
+    for raw in generated.get('texts', [])[:3]:
+        text = raw.strip() if isinstance(raw, str) else ''
+        issue = text_issue(text, memory)
+        if not issue and not allow_one_liner and not is_multiline(text):
+            issue = 'needs_multiline'
+        if not issue and comparison_text(text) in seen:
+            issue = 'duplicate_candidate'
+        item = dict(text=text[:1000], topic=idea['topic'], decision=issue or 'unreviewed')
+        candidates.append(item)
+        if not issue:
+            eligible.append(item)
+            seen.add(comparison_text(text))
+    if not eligible:
+        return []
+    texts = [item['text'] for item in eligible]
     review=model.ask("""Independently evaluate each draft against the author profile, the style anchors, source
 excerpts, newer author feedback and recent topics. Voice 5 means it could sit among the style
 anchors unnoticed; give 3 or less if a generic philosophy or motivation page could have posted it,
@@ -217,10 +262,19 @@ For timely drafts, check the context and any relevant alternative interpretation
 framing, an unsupported side in a debate, or an angle driven solely by popularity.
 A missing trend list has no bearing on the reliability of the cited reporting.""",
         dict(idea=idea,texts=texts,history=context,trend_signals=trends,author_feedback=feedback), Review)
-    return texts, review.get('reviews', [])
+    reviews = review.get('reviews', [])
+    for i, item in enumerate(eligible):
+        assess(item, [r for r in reviews if isinstance(r, dict)
+                      and type(r.get('index')) is int and r['index'] == i])
+    return eligible
 
 
-def choose(model,sources,trends,memory,feedback=(), *, allow_one_liner=False):
+def choose(model, sources, trends, memory, feedback=(), *, allow_one_liner=False,
+           candidates=None, published=()):
+    if candidates is None:
+        candidates = []
+    # Only the local originality filter gets the private archive.
+    comparison_memory = [*memory, *(dict(text=t) for t in published)]
     context=recent_context(memory)
     layout = ("Aim for two to four natural lines. One candidate may be a one-liner if it lands better."
               if allow_one_liner else "Every candidate needs two or more natural lines. Usually two to four.")
@@ -247,35 +301,28 @@ Keep topic and argument under 350 characters each."""
         plan = model.ask(retry_instruction, {**args, 'articles': [], 'trend_signals': []}, Plan)
         ideas = ranked_topics(plan, [])[:2]
     print(f'Eligible ideas for drafting: {len(ideas)}', flush=True)
-    fallback=[]
+    best = None
     for idea in ideas:
         try:
-            texts, reviews = review_idea(model, idea, context, feedback, memory, trends, layout, allow_one_liner)
+            reviewed = review_idea(model, idea, context, feedback, comparison_memory, trends,
+                                   layout, allow_one_liner, candidates)
         except ModelTemporarilyUnavailable:
-            if ALLOW_FALLBACK and fallback:
+            if best:
                 break
             raise
-        passing=[]
-        for r in reviews:
-            if not isinstance(r,dict) or type(r.get('index'))!=int or not 0<=r['index']<len(texts):
+        for item in reviewed:
+            if item['decision'] not in ('strict', 'fallback'):
                 continue
-            scores=[r.get(key) for key in ('voice','insight','originality')]
-            if not all(type(v)==int and 0<=v<=5 for v in scores):
-                continue
-            if not all(r.get(k) is True for k in REQUIRED_FLAGS):
-                continue
-            voice,insight,originality=scores
-            if min(scores)>=STRICT_MIN:
-                passing.append((sum(scores),r['index']))
-            elif voice>=FALLBACK_VOICE_MIN and min(insight,originality)>=FALLBACK_SECONDARY_MIN:
-                fallback.append((sum(scores),texts[r['index']],idea))
-        if passing:
-            score,index=max(passing)
-            return dict(text=texts[index],topic=idea['topic'],argument=idea['argument'],format=idea['format'],
-                        sources=idea['sources'],quality=score,kind=idea['kind'])
-    if ALLOW_FALLBACK and fallback:
-        score,text,idea=max(fallback,key=lambda c:c[0])
+            rank = (item['decision'] == 'strict', sum(item['scores'].values()))
+            if best is None or rank > best[0]:
+                best = (rank, item, idea)
+        if best and best[0][0]:
+            break
+    if not best:
+        raise ValueError('quality_threshold')
+    (strict, score), winner, idea = best
+    winner['selected'] = True
+    if not strict:
         print(f'No strict pass; posting best on-voice fallback (quality {score})', flush=True)
-        return dict(text=text,topic=idea['topic'],argument=idea['argument'],format=idea['format'],
-                    sources=idea['sources'],quality=score,kind=idea['kind'])
-    raise ValueError('quality_threshold')
+    return dict(text=winner['text'], topic=idea['topic'], argument=idea['argument'],
+                format=idea['format'], sources=idea['sources'], quality=score, kind=idea['kind'])

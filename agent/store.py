@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
+from agent.history import MAX_BATCHES, remember, mark_outcome
 from bot import is_multiline
 
 from zoneinfo import ZoneInfo
@@ -18,6 +19,10 @@ TZ = ZoneInfo('Asia/Kolkata')
 MULTILINE_BEFORE_ONE_LINER = 4
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class BillingBlocked(Exception):
+    """A previous X request was explicitly rejected with HTTP 402."""
 
 
 def fingerprint(text):
@@ -37,7 +42,10 @@ def compact(state, day):
             last = posts[-1]
             if datetime.fromisoformat(last['time']).astimezone(TZ).date().isoformat() == day:
                 slot = dict(day=day, state='published', tweet_id=last['id'])
+    expired = None
     if slot and slot['day'] != day:
+        if slot['state'] == 'sending':
+            expired = slot.get('owner')
         slot = None
     if slot and 'draft' in slot:
         slot = slot.copy()
@@ -50,6 +58,12 @@ def compact(state, day):
         result['multiline_streak'] = state['multiline_streak']
     if state.get('feedback'):
         result['feedback'] = state['feedback']
+    if state.get('history'):
+        result['history'] = [batch.copy() for batch in state['history'][-MAX_BATCHES:]]
+        if expired:
+            mark_outcome(result, expired, 'unconfirmed')
+    if state.get('billing_blocked'):
+        result['billing_blocked'] = True
     return result
 
 
@@ -115,6 +129,8 @@ class Ledger:
 
     def claim(self, day, owner):
         def reserve(state):
+            if state.get('billing_blocked'):
+                raise BillingBlocked
             now = datetime.now(TZ)
             slot = state['slot']
             if slot and (slot['state'] != 'working' or slot['attempts'] >= 3
@@ -128,7 +144,12 @@ class Ledger:
             return True
         return self.update(reserve)
 
-    def intent(self, day, owner, draft):
+    def clear_billing_block(self):
+        def clear(state):
+            return state.pop('billing_blocked', False)
+        return self.update(clear)
+
+    def intent(self, day, owner, draft, candidates=()):
         def prepare(state):
             slot = state['slot']
             now = datetime.now(TZ)
@@ -136,6 +157,7 @@ class Ledger:
                 return False
             if now.date() != day or datetime.fromisoformat(slot['lease_until']) <= now:
                 return False
+            remember(state, owner, now, candidates, 'sending')
             slot.update(state='sending', topic=draft['topic'], digest=fingerprint(draft['text']),
                         intent_at=now.isoformat(), multiline=is_multiline(draft['text']))
             return True
@@ -146,6 +168,7 @@ class Ledger:
             slot = state['slot']
             if not slot or slot['day'] != str(day) or slot['state'] != 'sending':
                 return False
+            mark_outcome(state, slot.get('owner'), 'published', tweet_id)
             if slot.get('multiline'):
                 state['multiline_streak'] = min(MULTILINE_BEFORE_ONE_LINER,
                                                 state.get('multiline_streak', 0) + 1)
@@ -156,11 +179,17 @@ class Ledger:
             return True
         self.update(acknowledge)
 
-    def failure(self, day, owner, kind, from_state):
+    def failure(self, day, owner, kind, from_state, candidates=()):
         def release(state):
             slot = state['slot']
             if not slot or slot['owner'] != owner or slot['state'] != from_state:
                 return False
+            if kind == 'x_rejected_402':
+                state['billing_blocked'] = True
+            if from_state == 'sending':
+                mark_outcome(state, owner, kind)
+            else:
+                remember(state, owner, datetime.now(TZ), candidates, kind)
             # Gemini capacity failures happen before any send. Keep the cooldown,
             # but leave the daily failure budget available for a later run.
             if from_state == 'working' and kind == 'model_temporarily_unavailable':

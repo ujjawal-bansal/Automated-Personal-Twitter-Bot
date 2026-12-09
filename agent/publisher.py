@@ -19,6 +19,9 @@ class Publisher:
 
     def read(self,path,params=None):
         response=self.session.get(self.base+path,params=params,timeout=(5,15),allow_redirects=False)
+        if response.status_code == 402:
+            print('X rejected the read request: HTTP 402', flush=True)
+            raise Rejected('x_rejected_402')
         response.raise_for_status()
         return response.json()
 
