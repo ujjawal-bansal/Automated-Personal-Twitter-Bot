@@ -1,6 +1,21 @@
 # Personal daily X agent
 
-The agent selects one original standalone post for @AtheXTheist per Asia/Kolkata calendar day. Current affairs compete with evergreen observations. A timely idea needs corroborating reporting and a background passage. If research is unavailable the writer can use an evergreen idea. A draft posts outright only when voice, insight and originality all clear the strict bar; if a day yields nothing that strict, the best on-voice draft posts as a fallback (it still clears every safety and factual check and keeps voice high). With the fallback disabled, a weak day can leave the slot empty.
+The agent aims to publish at most one standalone post for @AtheXTheist per Asia/Kolkata calendar day. It compares current affairs with evergreen ideas. Timely posts require supporting reporting and a background passage. If no eligible draft passes review, the day can end without a post.
+
+[The reviewer](agent/editorial.py) requires at least 4/5 for voice, insight and originality for a strict pass. With `ALLOW_FALLBACK` enabled in the source, a fallback still needs 4/5 for voice and at least 3/5 for both other scores. Safety and factual checks apply to both paths.
+
+## Local preview
+
+Use Python 3.12 and a Git checkout. From the repository root, run
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+Set `GEMINI_API_KEY` privately in your environment. [The launcher](run_local.sh) also sources a local `.env` as shell code, so use only a trusted file. Run `./run_local.sh dry-run` to review a draft in the terminal. It can use network services and model quota. It does not publish to X or write draft history.
+
+Without a state key or X API secret, preview uses the bundled history. With either configured, it reads the encrypted ledger from the Git remote named `origin`. Local live mode requires an explicit `AGENT_ENABLED=true` in the process environment. The [scheduled workflow](.github/workflows/post.yml) has its own enablement rules below.
 
 ## Architecture
 
@@ -44,14 +59,14 @@ State is encrypted using the account’s X_API_SECRET by default. Keep this key 
 1. Set GitHub Actions secrets GEMINI_API_KEY, X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET and SCHEDULE_SEED. Configure credentials for the account ID in the workflow. Tokens need read and write access. No passwords or keys belong in source control.
 2. Verify the configured Gemini model is available to the project. Override with the Actions variable GEMINI_MODELS (a comma-separated model list). The existing repository defaults are tried otherwise. The model receives private drafts and public source excerpts. Review the provider's data handling for your chosen API tier.
 3. Require the test workflow to pass, including its temporary Git remote concurrency test. Use the daily workflow’s dry-run mode for private validation. Set AGENT_ENABLED=false to keep scheduled publishing paused during setup. Shadow evaluates a candidate without state writes or X posts. For a private local preview, create a venv, install requirements and run ./run_local.sh dry-run.
-4. Identify any active publisher for this X account. The Mac checkout previously inspected pointed to VashuVats/x-bot, a distinct repository. Disable or redirect competing scheduled dispatches before enabling this one. A legacy client outside this repository ledger cannot participate in its daily limit. Start on the next Kolkata day if an older deployment may already have posted today.
+4. Identify any active publisher for this X account. Disable or redirect competing scheduled dispatches before enabling this one. A legacy client outside this repository ledger cannot participate in its daily limit. Start on the next Kolkata day if an older deployment may already have posted today.
 5. When the daily workflow is enabled on the main branch of ujjawal-bansal/Automated-Personal-Twitter-Bot, a missing AGENT_ENABLED variable defaults to true. Set the Actions repository variable AGENT_ENABLED=false to pause it or true to resume. Other repositories need an explicit opt-in. A backup scheduler can dispatch this workflow in auto mode. Never run another independent publisher for the same account. Verify the first real receipt on a normal publishing day.
 6. To pause all GitHub generation, including manual previews, disable the Daily personal post workflow and stop any in-flight run. To pause just live sends, set AGENT_ENABLED to false. Check today’s sending slot before re-enabling. Keep the state branch and its encryption key when upgrading or rolling back.
 
-The default target window is noon to 4 pm IST. The agent can catch up until 23:55 on the same date. POST_START_HOUR and POST_END_HOUR override the window. The current schedule uses two wakes per hour and does research only when a slot is acquired. A day permits three work leases; each has a 12-call model budget. Provider failures can still incur costs. Set billing caps in provider consoles.
+The default target window is noon to 4 pm IST. The agent can catch up until 23:55 on the same date. POST_START_HOUR and POST_END_HOUR override the window. The workflow is scheduled at minutes 17 and 47 of each hour. A live run starts research after reserving the slot. Each drafting run has a 12-call model budget. The ledger normally allows three attempts per day. A temporary model-capacity failure before sending restores that attempt and keeps a 30-minute cooldown, so the daily total can exceed 36 model calls. Provider failures can still incur costs. Set billing caps in provider consoles.
 
 ## Monitoring and validation
 
 Use the Actions run status and the current encrypted posting slot. Check for skipped days, stale working slots and unresolved sending records. Revoked credentials, exhausted credits and prolonged GitHub outages require external action. Diagnostics omit draft bodies and credentials.
 
-Run python -m unittest discover -s tests -v with the dependencies installed. The concurrency and restart tests create an isolated local Git remote. Mock tests send no posts. The dry-run and auto workflow dispatches share the same implementation as the CLI. Legacy local force-mode aliases retain the daily cap.
+Run `.venv/bin/python -m unittest discover -s tests -v` after the local setup. The concurrency and restart tests create an isolated local Git remote. Mock tests send no posts. The dry-run and auto workflow dispatches share the same implementation as the CLI. Legacy local force-mode aliases retain the daily cap.
